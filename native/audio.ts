@@ -28,10 +28,6 @@ export function loadSfx(): void {
   for (const name of SFX) {
     loadClip(`sfx/${name}.opus`).then((c) => { clips.set(name, c); }, (e: unknown) => console.warn(`sfx ${name}: ${e instanceof Error ? e.message : String(e)}`));
   }
-  const failed = (e: unknown): void => console.warn(`audio: ${e instanceof Error ? e.message : String(e)}`);
-  void renderCombo().then((c) => { comboClip = c; }).catch(failed);
-  void renderPad().then((c) => { padClip = c; }).catch(failed);
-  void renderMusic().then((c) => { musicClip = c; }).catch(failed);
 }
 /** audio.js seedVariants: the placement variant stream follows the round's seed. */
 export function seedVariants(seed: number): void { rng = Rules.createRng((seed >>> 0) || 1); }
@@ -153,7 +149,20 @@ export function setSuspended(on: boolean): void {
 }
 
 /** Each frame: once the mixer runs and they are rendered, the pad and the music. */
+let __bedsStarted = false;
+function startBeds(): void {
+  if (__bedsStarted) return;
+  __bedsStarted = true;
+  void (async () => {
+    const failed = (e: unknown): void => console.warn(`audio: ${e instanceof Error ? e.message : String(e)}`);
+    void renderCombo().then((c) => { comboClip = c; }).catch(failed);
+    void renderPad().then((c) => { padClip = c; }).catch(failed);
+    void renderMusic().then((c) => { musicClip = c; }).catch(failed);
+  })();
+}
+
 export function update(): void {
+  startBeds();
   if (context.state !== "running") return;
   if (padClip && !padVoice) {
     try { padVoice = playClip(padClip, { bus: "music", gain: suspended ? 0 : PAD_GAIN, loop: true }); } catch { padVoice = null; }
