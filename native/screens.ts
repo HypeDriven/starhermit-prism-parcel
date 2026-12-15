@@ -34,14 +34,15 @@ import { frame } from "starhermit:engine";
 import { bindings, requestRebind } from "starhermit:input";
 import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
-import { Content, Progress, Rules } from "./game.ts";
+import { Content, Progress, Rules, type Parcel } from "./game.ts";
+import { CONTRACTS, PICTURES, weeklyParcels } from "../src/parcels.js";
 import { N as key, T, plain } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
 import {
   app, canUndo, closeOverlay, copyInvite, doHint, doUndo, fresh, goTitle, goalText, hudRects, inTutorial, later,
-  leaderboardLine, leaveRound, nextStage, objectiveText, openHelp, openSettings, openSetup, pauseGame, play, replayTutorial,
-  results, resumeGame, retry, round, selectSlot, signIn, startDaily, startJourney, startLearn, startPractice, today, view,
+  leaderboardLine, leaveRound, nextStage, objectiveText, openHelp, openParcels, openSettings, openSetup, pauseGame, play, replayTutorial,
+  results, resumeGame, retry, round, selectSlot, signIn, startDaily, startJourney, startLearn, startParcel, startPractice, today, view,
 } from "./main.ts";
 import { token } from "./style.ts";
 
@@ -173,6 +174,12 @@ function gameScreen(L: Layout): void {
     ui.row("hud-actions-row", () => { for (const b of acts) button({ ...b, act: () => { b.act(); ui.setFocus(null); } }); }, { spacing: 6.4, align: "center" });
   });
   rect(hudActs);
+  const hudBottom = (Math.max(hudTop.y + hudTop.height, hudActs.y + hudActs.height) - frame().safeArea.top) / L.sc;
+  const compactGoal = L.small && s.fixedOffer ? ui.place("compact-goal", { anchor: "top", y: hudBottom + 4 }, () => {
+    ui.column("compact-goal-label", () => para(objectiveText(), pw - 48, "hud-text-small", "hud-objective"),
+      { style: "hud-top", align: "center" });
+  }) : null;
+  if (compactGoal) rect(compactGoal);
   // the offer tray
   const tray = ui.place("offer-tray", { anchor: "bottom", x: L.wide ? 0 : 0, y: L.shortLand ? 3.2 : 9.6 }, () => {
     ui.row("offer-tray-row", () => { for (let i = 0; i < Rules.OFFER_COUNT; i++) offerButton(i); }, { spacing: L.small ? 6.4 : 12.8, align: "end" });
@@ -194,14 +201,14 @@ function gameScreen(L: Layout): void {
   if (!L.wide && app.drawer) {
     // #rail-left.open / #rail-right.open: side panels under the HUD bar (which stays usable to close them)
     const dw = Math.min(RAIL, (L.lw - 8) / 2);
-    const dy = (hudActs.y + hudActs.height - frame().safeArea.top) / L.sc + 6;
+    const dy = compactGoal ? (compactGoal.y + compactGoal.height - frame().safeArea.top) / L.sc + 6 : hudBottom + 6;
     railPanel("drawer-left", 0, dw, L.lh - dy, "drawer", (w) => leftRail(w), 0, 0, dy);
     railPanel("drawer-right", L.lw - dw, dw, L.lh - dy, "drawer", (w) => rightRail(w), 0, 0, dy);
   }
   // the camera's band: below the HUD (and a centred lesson card), above the tray
   const v = view;
   let top = 0;
-  for (const r of [hudTop, hudActs, cardRect]) {
+  for (const r of [hudTop, hudActs, compactGoal, cardRect]) {
     if (!r || r.height <= 0) continue;
     const b = r.y + r.height - v.y;
     const centred = r !== cardRect || (r.x - v.x < v.width * 0.42 && r.x + r.width - v.x > v.width * 0.58);
@@ -233,7 +240,7 @@ function leftRail(w: number): void {
   card("card-objective", T("Objective"), w, (iw) => para(objectiveText(), iw, "card-text", "rail-objective"));
   card("card-progress", T("Progress"), w, (iw) => {
     if (s.goal) {
-      const cur = s.goal.type === "score" ? s.score.total : s.goal.type === "lines" ? s.lines : s.placedPieces;
+      const cur = s.goal.type === "score" ? s.score.total : s.goal.type === "lines" ? s.lines : s.goal.type === "picture" ? s.score.cells : s.placedPieces;
       stat("stat-goal", T("Goal"), `${cur} / ${s.goal.target}`, iw);
     }
     stat("stat-moves", T("Moves"), s.moveLimit ? `${s.placedPieces} / ${s.moveLimit}` : String(s.placedPieces), iw);
@@ -244,7 +251,8 @@ function leftRail(w: number): void {
 function rightRail(w: number): void {
   const s = round.state!;
   const modeName = round.mode === "learn" ? T("Learn") : round.mode === "journey" ? T("Journey {n}", { n: round.stageId ?? "" }).trim()
-    : round.mode === "daily" ? T("Daily Challenge") : round.mode === "practice" ? T("Practice") : T("Round");
+    : round.mode === "daily" ? T("Daily Challenge") : round.mode === "practice" ? T("Practice")
+    : round.options?.parcelName ? T(round.options.parcelName) : T("Round");
   card("card-status", modeName, w, (iw) => {
     stat("stat-turn", T("Turn"), String(s.turn), iw);
     stat("stat-seed", T("Seed"), round.options!.seed.toString(16), iw);
@@ -252,14 +260,19 @@ function rightRail(w: number): void {
   if (round.mode === "daily") {
     card("card-daily", T("Daily Board"), w, (iw) => {
       const rows = round.boardRows;
-      const best = platform.save().progress.dailyBest[round.dailyDate ?? ""] || "—";
+      const best = platform.save().progress.parcelClears[round.options?.parcelId ?? ""] || "—";
       if (rows === undefined) para(T("Loading…"), iw, "card-text", "daily-board");
       else if (rows === null) para(platform.signedIn() ? T("Platform board unavailable — your best today: {best}.", { best }) : T("Your best today: {best} (local).", { best }), iw, "card-text", "daily-board");
       else if (!rows.length) para(T("No scores yet today — be the first!"), iw, "card-text", "daily-board");
       else rows.forEach((e, i) => stat(`daily-row-${i}`, `#${i + 1} ${e.name || T("Player")}`, String(e.score), iw));
     });
   }
-  card("card-controls", T("Controls"), w, (iw) => para(T("Tap a piece, tap a cell — or drag. Keys: 1–3 select, arrows move, Enter place, H hint, U undo, Esc pause."), iw, "small", "controls-text"));
+  card("card-controls", T("Controls"), w, (iw) => {
+    const text = round.mode === "practice" || round.mode === "learn"
+      ? T("Tap a piece, tap a cell — or drag. Keys: 1–3 select, arrows move, Enter place, H hint, U undo, Esc pause.")
+      : T("Tap a piece, tap a cell — or drag. Keys: 1–3 select, arrows move, Enter place, H hint, Esc pause.");
+    para(text, iw, "small", "controls-text");
+  });
 }
 /** #offer-tray .offer: the piece's shape (a grid of its bounding box) over its name. */
 function offerButton(i: number): void {
@@ -281,11 +294,12 @@ function offerButton(i: number): void {
         role: "none", size: { width: 41.6, height: 41.6 },
         draw: (r, st) => {
           const g = 2 * st.scale;
-          const cw = Math.max(6 * st.scale, (r.width - g * (cols - 1)) / cols), ch = Math.max(6 * st.scale, (r.height - g * (rows - 1)) / rows);
-          const ox = r.x + (r.width - (cw * cols + g * (cols - 1))) / 2, oy = r.y + (r.height - (ch * rows + g * (rows - 1))) / 2;
+          const cell = Math.max(1, Math.min((r.width - g * (cols - 1)) / cols, (r.height - g * (rows - 1)) / rows));
+          const ox = r.x + (r.width - (cell * cols + g * (cols - 1))) / 2;
+          const oy = r.y + (r.height - (cell * rows + g * (rows - 1))) / 2;
           for (let k = 0; k < rows * cols; k++) {
             if (!filled.has(k)) continue;
-            draw.roundRect(ox + (k % cols) * (cw + g), oy + Math.floor(k / cols) * (ch + g), cw, ch, 2, token("accent"));
+            draw.roundRect(ox + (k % cols) * (cell + g), oy + Math.floor(k / cols) * (cell + g), cell, cell, 2, token("accent"));
           }
         },
       });
@@ -300,7 +314,10 @@ function cellTargets(): void {
   for (let r = 0; r < Rules.BOARD_SIZE; r++) for (let c = 0; c < Rules.BOARD_SIZE; c++) {
     const cr = render.cellRect(r, c);
     if (cr.x + cr.width < view.x || cr.y + cr.height < view.y || cr.x > view.x + view.width || cr.y > view.y + view.height) continue;
-    ui.id(`cell-${r}-${c}`).target(T(s.board[r]![c] ? "Row {r} column {c}, occupied" : "Row {r} column {c}, empty", { r: r + 1, c: c + 1 }), cr, { role: "button" });
+    const square = { r: r + 1, c: c + 1 };
+    const text = s.board[r]![c] ? T("Row {r} column {c}, occupied", square) : s.picture?.[r]?.[c]
+      ? T("Row {r} column {c}, picture target", square) : T("Row {r} column {c}, empty", square);
+    ui.id(`cell-${r}-${c}`).target(text, cr, { role: "button" });
   }
 }
 
@@ -340,6 +357,7 @@ function fullScreen(L: Layout): void {
 function buildScreen(L: Layout): void {
   if (app.screen === "title") titleScreen(L);
   else if (app.screen === "setup") setupScreen(L);
+  else if (app.screen === "parcels") parcelsScreen(L);
   else if (app.screen === "results") resultsScreen(L);
 }
 
@@ -384,6 +402,7 @@ function titleScreen(L: Layout): void {
     const items: Btn[] = [
       { id: "btn-play", text: T("Play"), style: "btn-primary", act: play },
       { id: "btn-daily", text: T("Daily Challenge"), act: () => openSetup("daily") },
+      { id: "btn-parcels", text: T("Puzzle packs"), act: openParcels },
       { id: "btn-journey", text: T("Journey"), act: () => openSetup("journey") },
       { id: "btn-practice", text: T("Practice"), act: () => openSetup("practice") },
       { id: "btn-learn", text: T("Learn to Play"), act: startLearn },
@@ -399,6 +418,36 @@ function titleScreen(L: Layout): void {
   para(profileLine(), w, "small", "title-profile");
   if (app.note) para(app.note(), w, "small", "title-note");
   para(T("UTC day {date}", { date: today() }), w, "small", "title-clock");
+}
+
+let currentPack: ReturnType<typeof weeklyParcels> | null = null;
+let packDate = "";
+function parcelsScreen(L: Layout): void {
+  const w = Math.min(620, 0.94 * L.lw), inner = w - 46;
+  const tab = app.parcelTab;
+  const date = today();
+  if (tab === "weekly" && packDate !== date) {
+    currentPack = weeklyParcels(date);
+    packDate = date;
+  }
+  const pack = tab === "weekly" ? currentPack : null;
+  const entries = (pack?.puzzles ?? (tab === "pictures" ? PICTURES : CONTRACTS)) as Parcel[];
+  const clears = platform.save().progress.parcelClears;
+  ui.column("parcel-library", () => {
+    para(T("Puzzle packs"), inner, "h2", "parcel-title");
+    flow("parcel-tabs", [
+      { id: "tab-contracts", text: T("Contracts"), selected: tab === "contracts", act: () => { app.parcelTab = "contracts"; } },
+      { id: "tab-weekly", text: T("Weekly pack"), selected: tab === "weekly", act: () => { app.parcelTab = "weekly"; } },
+      { id: "tab-pictures", text: T("Picture boards"), selected: tab === "pictures", act: () => { app.parcelTab = "pictures"; } },
+    ], inner, 9.6, "center");
+    if (pack) para(T("Week of {date}", { date: pack.week }), inner, "small", "week-date");
+    for (const parcel of entries) {
+      const label = clears[parcel.id] ? T("{name} · Cleared", { name: T(parcel.name) }) : T(parcel.name);
+      button({ id: `parcel-${parcel.id}`, text: label, width: inner, act: () => startParcel(parcel) });
+      para(goalText(parcel.options.goal!, parcel.options.moveLimit), inner, "small", `goal-${parcel.id}`);
+    }
+    button({ id: "parcel-back", text: T("Back"), style: "btn-ghost", act: goTitle });
+  }, { style: "panel", width: w, spacing: 9.6 });
 }
 function profileLine(): string {
   if (!platform.signedIn()) return T("Local progress (offline cache)");
@@ -462,11 +511,10 @@ function journeySetup(w: number): void {
 function dailySetup(w: number): void {
   const date = today();
   const rs = Content.dailyRuleset(date);
-  para(T("One shared seed and ruleset per UTC day. Score chase — play until no piece fits."), w, "text", "daily-info");
+  para(T("A fixed board and a three-piece tray shared by everyone today."), w, "text", "daily-info");
   const rows: [string, string][] = [
-    [T("Date (UTC)"), date], [T("Seed"), rs.seed.toString(16)], [T("Ruleset"), T("v{n}, medium pieces", { n: rs.version })], [T("Par"), String(rs.par)],
-    [T("Ranked"), T("Yes — server-validated replay")], [T("Your best today"), String(platform.save().progress.dailyBest[date] || "—")],
-    [T("Expected duration"), T("3–6 minutes")],
+    [T("Date (UTC)"), date], [T("Puzzle"), T(rs.name)], [T("Objective"), goalText(rs.options.goal!, rs.options.moveLimit)],
+    [T("Your best today"), String(platform.save().progress.parcelClears[rs.id] || "—")],
   ];
   ui.column("daily-kv", () => rows.forEach(([k, v], i) => stat(`daily-kv-${i}`, k, v, w, "dt", "dd")), { spacing: 4, width: w });
   const nowMs = platform.nowMs();
@@ -490,8 +538,10 @@ function resultsScreen(L: Layout): void {
   const w = Math.min(560, 0.94 * L.lw), inner = w - 46;
   ui.column("results-panel", () => {
     para(s.won ? T("Goal Complete!") : T("Round Over"), inner, "h2", "results-heading");
-    const reasons: Record<string, string> = { "goal-complete": T("Objective reached."), "no-fit": T("No offered piece fits on the board."), "move-limit": T("Move limit reached.") };
+    const reasons: Record<string, string> = { "goal-complete": T("Objective reached."), "no-fit": T("No offered piece fits on the board."),
+      "move-limit": T("Move limit reached."), "tray-empty": T("The tray is empty. The goal is still open.") };
     para(((s.reason && reasons[s.reason]) || "") + (round.mode === "journey" && round.stageId ? " " + T("Journey stage {n}.", { n: round.stageId }) : ""), inner, "small", "results-sub");
+    if (s.fixedOffer && !s.won) para(objectiveText(), inner, "small", "results-objective");
     const rows: [string, number | string][] = [
       ["Piece cells", s.score.cells], ["Cleared cells", s.score.clear], ["Simultaneous bonus", s.score.simultaneous], ["Combo bonus", s.score.combo],
       ["Total score", s.score.total], ["Lines cleared", s.lines], ["Pieces placed", s.placedPieces], ["Invalid actions", s.invalid],
@@ -500,14 +550,15 @@ function resultsScreen(L: Layout): void {
     ui.column("results-breakdown", () => rows.forEach(([k, v], i) => stat(`results-row-${i}`, T(k), String(v), inner, "dt", "dd")), { spacing: 4, width: inner });
     const unlocked = Progress.unlockedAchievements(platform.save().progress);
     if (unlocked.length) para(T("Achievements: {list}", { list: unlocked.map((a) => T(a.name)).join(", ") }), inner, "small", "results-achievements");
-    if (round.mode === "daily" && round.dailyDate) {
-      const best = platform.save().progress.dailyBest[round.dailyDate] || "—";
+    if (round.mode === "daily" && s.won && round.options?.parcelId) {
+      const best = platform.save().progress.parcelClears[round.options.parcelId] || "—";
       para(platform.signedIn() ? T("Daily complete — best today: {best} (saved to your account).", { best }) : T("Daily complete — best today: {best} (saved on this device).", { best }), inner, "small", "results-compare");
     }
     const lb = leaderboardLine();
     if (lb) para(lb, inner, "small", "results-lb");
     const btns: Btn[] = [{ id: "btn-retry", text: T("Retry"), style: "btn-primary", act: retry }];
     if (round.mode === "journey" && s.won && (round.stageId ?? 0) < Content.stageCount()) btns.push({ id: "btn-next", text: T("Next"), act: nextStage });
+    if (round.mode === "parcel") btns.push({ id: "btn-puzzles", text: T("Puzzle packs"), act: openParcels });
     btns.push({ id: "btn-results-home", text: T("Home"), style: "btn-ghost", act: goTitle });
     flow("results-actions", btns, inner, 9.6, "center");
   }, { style: "panel", width: w, spacing: 10 });

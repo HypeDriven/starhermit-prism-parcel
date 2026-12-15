@@ -22,7 +22,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { verifyReplay, runReplay, hashState, initialState, RULES_VERSION } from './src/rules.js';
+import { verifyReplay, hashState, RULES_VERSION } from './src/rules.js';
 import { dailySeed, dailyRuleset, utcDateStr, CONTENT_VERSION } from './src/content.js';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
@@ -119,6 +119,13 @@ function readBody(req) {
 /* API                                                                */
 /* ------------------------------------------------------------------ */
 
+function validDate(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const time = Date.parse(date + 'T00:00:00Z');
+  return Number.isFinite(time) && utcDateStr(time) === date;
+}
+const boardKey = date => `${CONTENT_VERSION}:${date}`;
+
 async function handleApi(req, res, url, ip) {
   if (!rateOk(ip)) return err(res, 429, 'rate-limited');
 
@@ -132,14 +139,14 @@ async function handleApi(req, res, url, ip) {
 
   if (req.method === 'GET' && url.pathname === '/api/v1/daily') {
     const date = url.searchParams.get('date') || utcDateStr(Date.now());
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return err(res, 400, 'bad-date');
+    if (!validDate(date)) return err(res, 400, 'bad-date');
     return send(res, 200, dailyRuleset(date));
   }
 
   if (req.method === 'GET' && url.pathname === '/api/v1/daily/leaderboard') {
     const date = url.searchParams.get('date') || utcDateStr(Date.now());
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return err(res, 400, 'bad-date');
-    const entries = (boards[date] || [])
+    if (!validDate(date)) return err(res, 400, 'bad-date');
+    const entries = (boards[boardKey(date)] || [])
       .slice()
       .sort((a, b) => b.score - a.score || a.invalid - b.invalid || a.elapsedMs - b.elapsedMs || String(a.id).localeCompare(String(b.id)))
       .slice(0, 50)
@@ -157,14 +164,14 @@ async function handleApi(req, res, url, ip) {
     const p = payload;
     if (!p || typeof p !== 'object') return err(res, 400, 'bad-payload');
     const date = String(p.date || '');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return err(res, 400, 'bad-date');
+    if (!validDate(date)) return err(res, 400, 'bad-date');
     // Daily seeds are immutable: the claimed seed must match the day's seed.
     if ((p.seed >>> 0) !== dailySeed(date)) return err(res, 422, 'seed-mismatch');
     if (p.contentVersion !== CONTENT_VERSION) return err(res, 422, 'stale-content-version');
     if (!p.replay || typeof p.replay !== 'object') return err(res, 400, 'missing-replay');
     if (!Array.isArray(p.replay.commands) || p.replay.commands.length > 5000) return err(res, 400, 'bad-command-log');
     for (const c of p.replay.commands) {
-      if (!c || !Number.isInteger(c.slot) || c.slot < 0 || c.slot > 2 ||
+      if (!c || (c.type != null && c.type !== 'place') || !Number.isInteger(c.slot) || c.slot < 0 || c.slot > 2 ||
           !Number.isInteger(c.row) || c.row < 0 || c.row > 9 ||
           !Number.isInteger(c.col) || c.col < 0 || c.col > 9) {
         return err(res, 400, 'bad-command');
@@ -175,17 +182,18 @@ async function handleApi(req, res, url, ip) {
 
     // Authoritative validation: replay the input log deterministically.
     let verification;
-    try { verification = verifyReplay(p.replay); }
+    try { verification = verifyReplay({ ...p.replay, options: dailyRuleset(date).options }); }
     catch (e) { return err(res, 422, 'replay-invalid'); }
     if (!verification.ok) return err(res, 422, verification.reason);
 
     const state = verification.state;
-    if (!state.over) return err(res, 422, 'round-not-finished');
+    if (!state.over || !state.won) return err(res, 422, 'puzzle-not-cleared');
 
     // Idempotent by submission id; reject duplicates silently as accepted.
     const id = typeof p.id === 'string' && /^[a-zA-Z0-9-]{1,64}$/.test(p.id) ? p.id : randomUUID();
     const name = typeof p.name === 'string' ? p.name.slice(0, 24).replace(/[<>&"]/g, '') : 'Player';
-    const list = boards[date] || (boards[date] = []);
+    const key = boardKey(date);
+    const list = boards[key] || (boards[key] = []);
     let entry = list.find(e => e.id === id);
     if (!entry) {
       entry = {

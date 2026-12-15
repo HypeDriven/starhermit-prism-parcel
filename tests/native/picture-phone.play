@@ -1,0 +1,30 @@
+# viewport 390x844@1
+# Solve the Lantern silhouette with the normal picture-pack touch controls.
+until 300 =Puzzle packs
+touch =Puzzle packs
+until 120 =Picture boards
+touch =Picture boards
+until 120 =Lantern
+touch =Lantern
+until 120 Row 4 column 4, picture target
+touch slot 1
+frames 5
+touch =Row 4 column 4, picture target
+until 60 Row 4 column 4, occupied
+touch slot 2
+frames 5
+touch =Row 7 column 4, picture target
+until 60 Row 7 column 4, occupied
+touch slot 3
+frames 5
+touch =Row 3 column 5, picture target
+until 100 Goal Complete!
+expect Objective reached.
+save picture-results
+touch =Home
+until 100 =Puzzle packs
+touch =Puzzle packs
+until 100 =Picture boards
+touch =Picture boards
+until 100 Lantern · Cleared
+save picture-library

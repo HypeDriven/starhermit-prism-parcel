@@ -12,11 +12,11 @@ import { initialState, applyCommand, findHint } from '../src/rules.js';
 import { stageInfo } from '../src/content.js';
 
 test('merge keeps both devices: max unlock/counters, best stars/scores/dailies, earliest achievements, union friends', () => {
-  const r = { stage: 5, stars: { 1: 3, 2: 1 }, bestScores: { stage1: 400 }, achievements: { first_completion: 200 }, tutorialDone: false, totalPlaced: 90, dailyBest: { '2026-10-01': 300 }, friends: ['a'] };
-  const l = { stage: 3, stars: { 2: 2, 3: 1 }, bestScores: { stage1: 350, stage2: 10 }, achievements: { first_completion: 100, sustained_streak: 300 }, tutorialDone: true, totalPlaced: 120, dailyBest: { '2026-10-01': 500 }, friends: ['b'] };
+  const r = { stage: 5, stars: { 1: 3, 2: 1 }, bestScores: { stage1: 400 }, achievements: { first_completion: 200 }, tutorialDone: false, totalPlaced: 90, dailyBest: { '2026-10-01': 300 }, parcelClears: { crossroads: 216 }, friends: ['a'] };
+  const l = { stage: 3, stars: { 2: 2, 3: 1 }, bestScores: { stage1: 350, stage2: 10 }, achievements: { first_completion: 100, sustained_streak: 300 }, tutorialDone: true, totalPlaced: 120, dailyBest: { '2026-10-01': 500 }, parcelClears: { crossroads: 210, lantern: 13 }, friends: ['b'] };
   assert.deepEqual(mergeProgress(r, l), {
     stage: 5, stars: { 1: 3, 2: 2, 3: 1 }, bestScores: { stage1: 400, stage2: 10 }, achievements: { first_completion: 100, sustained_streak: 300 },
-    tutorialDone: true, totalPlaced: 120, dailyBest: { '2026-10-01': 500 }, friends: ['a', 'b'],
+    tutorialDone: true, totalPlaced: 120, dailyBest: { '2026-10-01': 500 }, parcelClears: { crossroads: 216, lantern: 13 }, friends: ['a', 'b'],
   });
   const m = mergeSave({ progress: r }, { progress: l });
   assert.equal(m.v, 1);

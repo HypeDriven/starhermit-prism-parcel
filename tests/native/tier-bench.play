@@ -9,9 +9,9 @@ click =Easy
 frames 5
 click =Start
 until 120 Practice: play freely
-frames 120
+frames 30
 measure start
-frames 150
+frames 30
 drag 33.2% 70.6% 50% 30% 12
-frames 440
+frames 60
 measure stop

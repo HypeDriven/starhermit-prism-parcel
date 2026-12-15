@@ -1,20 +1,22 @@
 # Prism Parcel — Game Specification
 
 **Genre:** spatial block puzzle · **Players:** 1 (asynchronous high-score board) ·
-**Runs on:** the StarHermit engine 1.55.0 (`engine.minor=55`), natively in the StarHermit client and in
+**Runs on:** the StarHermit engine 1.62.0 (`engine.minor=62`), natively in the StarHermit client and in
 browsers through the engine's web runtime (`index.html` is the engine's loader) ·
 **Locales:** en-US, en-GB, es-419, es-ES, de-DE, fr-FR, fr-CA, pt-BR, it-IT.
 
 Players place three-piece offers on a ten-by-ten board; completed rows and columns clear together. The
 setting is a luminous tabletop of frosted blocks floating in a softly lit dome.
 
-## 1. Rules (src/rules.js, unchanged from the browser build, shared with server.js)
+## 1. Rules
 
 - The board is 10 × 10. Three pieces are offered at a time (27 shapes in three tiers, six hues); when all
   three are placed a new offer is drawn from the round's seeded stream (mulberry32). Easy draws tier 0,
-  Medium tiers 0–1, Hard all tiers.
+  Medium tiers 0–1, Hard all tiers. Fixed puzzles start with a prepared board and a finite three-piece tray.
 - A placement is legal when every cell is on the board and empty. Illegal attempts are counted
   (`invalid`, a tie-breaker) and logged in the replay.
+
+Daily Challenge uses a fixed board and tray for each UTC date. The standalone daily server validates replays against that day's authoritative board. The native client uses a separate Daily Parcel leaderboard with a daily reset. Puzzle packs offer four weekly boards, six score or line contracts, and three pictures. Picture pieces can only cover the highlighted silhouette and stay in place until the picture is complete.
 - Full rows and columns clear together. Score per placement: 1 per placed cell + 10 per cleared cell +
   25·k(k−1)/2 for k ≥ 2 simultaneous lines + 15·(streak − 1) for consecutive clearing placements.
 - The round ends when no offered piece fits, a Journey goal is met (score, lines or placements), or a
@@ -30,9 +32,8 @@ setting is a luminous tabletop of frosted blocks floating in a softly lit dome.
 - **Journey:** 40 authored stages (Easy → Medium → Hard, score or line goals, some with move limits; every
   eighth a mastery gate). Stages unlock in order; winning earns 1–3 stars by the goal's own metric (×1.2,
   ×1.5 of the target). The setup grid shows stars, locks, and the picked stage's difficulty and goal.
-- **Daily Challenge:** one seed and medium ruleset per UTC day (par shown), a score chase until no piece
-  fits. The date comes from the platform's clock (`serverNow`), else the device's UTC date. The day's
-  best is kept in the save.
+- **Daily Challenge:** one fixed board, tray, and clear target per UTC day. The date comes from the platform's clock (`serverNow`), with the device's UTC date as a fallback. The best clear is kept in the save.
+- **Puzzle packs:** the weekly pack opens four distinct boards on Monday UTC. Contracts give a score or line target. Picture boards ask players to cover a silhouette with three pieces.
 - **Practice:** Easy / Medium / Hard on a random seed, undo, never ranked.
 - **Play** resumes the round left unfinished on this device (Daily rounds are never kept), else opens the
   Journey setup.
@@ -42,11 +43,10 @@ setting is a luminous tabletop of frosted blocks floating in a softly lit dome.
 ## 3. Screens
 
 - **Title:** the gradient "Prism Parcel" wordmark over soft prism glows, the tagline, Play, Daily
-  Challenge, Journey, Practice, Learn to Play, Help & Rules, Settings, Invite a friend (signed in) and
+  Challenge, Puzzle packs, Journey, Practice, Learn to Play, Help & Rules, Settings, Invite a friend (signed in) and
   Sign in with StarHermit (guests), then the Journey/stars/rank line, the profile and cloud-sync line and
   the UTC day.
-- **Setup panel** (Journey / Daily / Practice) with Start and Back; the Daily shows date, seed, ruleset,
-  par, ranking, today's best, expected duration and a live countdown to the next day.
+- **Setup panel** (Journey / Daily / Practice) with Start and Back. The Daily shows its UTC date, puzzle, goal, personal best, and a live countdown to the next day.
 - **Game screen:** the 3D table fills the playfield; the score HUD (score, objective, combo) at the top,
   Hint / Undo / Pause at the top right (top left with Left-handed controls), the offer tray at the bottom
   (each piece's shape as a grid thumbnail and its name; placed slots dim), the lesson card under the HUD
@@ -120,9 +120,7 @@ motion) are the runtime's Options, opened from Settings. Announcements go to scr
   localStorage progress of guests does not migrate.
 - **Round snapshot:** the round in progress is kept on the device (`storage`, key `round`), hash-checked
   on resume.
-- **Leaderboard:** signed in, a finished Journey or Daily round posts its total to the `high-score` board
-  through score-script.js (a practice session; the script range-checks the score) and shows the rank.
-  Results come only from the server script. There is no multiplayer.
+- **Leaderboard:** signed-in Journey rounds post to `high-score` and Daily clears post to `daily-parcel`. The script range-checks submissions and returns the rank. The daily board resets at midnight UTC.
 - **Lifecycle:** a hidden window pauses the round, keeps its snapshot and flushes the save.
 
 ## 8. Code
@@ -140,15 +138,15 @@ server (static files plus replay-validating daily endpoints) and is not part of 
   `tests/native.mjs`: the web index is current, `tsc`, `starhermit check` with no warnings, and the play
   scripts in `tests/native/` as render checks (Journey stage 1 to results and stage 2, the lessons,
   Practice with a 3D drag, undo, hint, settings and help on a wide window, the Daily to its results, the
-  title's panels and resume, a phone by touch at DPR 3, a phone held sideways).
+  title's panels and resume, a phone by touch at DPR 3, a phone held sideways, and a Lantern picture
+  solved by touch with its clear recorded in the puzzle library).
 - `npm run test:browser`: the packaged loader in Chrome on the GPU at desktop, phone (DPR 3) and phone
   landscape, played by keyboard, mouse drag and touch, with no console errors.
 - `npm run package` after every change (regenerates `index.html` and `starhermit-files.json`).
 
 ## 10. Known limitations
 
-- The old design document's Challenge and Score chase modes were never built; the game has Learn, Journey,
-  Daily and Practice.
+- Score chase has no separate playlist. The fixed challenges live in Puzzle packs.
 - Solo scores are the client's total range-checked by score-script.js (no server replay verification).
 - The haptic patterns are single pulses (the runtime vibrates for a duration).
 
@@ -160,9 +158,11 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Engine 1.62.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+
+Startup shows the download progress for the UI theme, the opening graphics tier’s tabletop textures and one-shot audio before opening the title.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -172,4 +172,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+On engine 1.62.0 (host API minor 62), slow devices get the engine's resolution and quality budget at the lowest graphics levels.

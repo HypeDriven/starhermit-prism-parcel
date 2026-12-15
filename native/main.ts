@@ -19,11 +19,11 @@ import { withLanguageRender as __l10nRender } from "./l10n/menu.ts";
 // Time is the runtime's fixed steps (60 a second): the round clock, the
 // short pause before the results and the Daily countdown run on it, so play
 // scripts replay exactly.
-import { clipboard, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate } from "starhermit:engine";
+import { clipboard, files, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate, setReady } from "starhermit:engine";
 import { onAction, onPointerButton, onPointerMove, onTouch, vibrate } from "starhermit:input";
 import * as ui from "starhermit:ui";
 import { onSessionEnded, requestSignIn } from "starhermit:platform";
-import { Content, Progress, Rules, type LoggedCommand, type RoundOptions, type State } from "./game.ts";
+import { Content, Progress, Rules, type LoggedCommand, type Parcel, type RoundOptions, type State } from "./game.ts";
 import * as audio from "./audio.ts";
 import { T } from "./i18n.ts";
 import * as platform from "./platform.ts";
@@ -33,8 +33,8 @@ import { drawScreens } from "./screens.ts";
 import { applyTokens, initStyles } from "./style.ts";
 
 const N = Rules.BOARD_SIZE, OFFERS = Rules.OFFER_COUNT;
-export type ScreenName = "title" | "setup" | "results";
-export type Mode = "learn" | "journey" | "daily" | "practice";
+export type ScreenName = "title" | "setup" | "parcels" | "results";
+export type Mode = "learn" | "journey" | "daily" | "practice" | "parcel";
 export type Overlay = "pause" | "settings" | "help";
 
 export const app = {
@@ -48,6 +48,7 @@ export const app = {
   screenFrame: 0,
   focusNext: null as string | null,
   setup: { kind: "journey" as "journey" | "daily" | "practice", stage: 1, difficulty: "medium" },
+  parcelTab: "contracts" as "contracts" | "weekly" | "pictures",
   /** The info drawer (both rails) on layouts narrower than 1024 px. */
   drawer: false,
   note: null as (() => string) | null,
@@ -114,16 +115,17 @@ export function goTitle(): void { openOverlay(null); openScreen("title"); app.fo
 
 // ------------------------------------------------------------------ objective texts
 export function goalText(g: { type: string; target: number }, moveLimit: number | null): string {
+  if (g.type === "picture") return T("Fill the highlighted picture");
   const what = g.type === "score" ? T("{n} points", { n: g.target }) : g.type === "lines" ? T("{n} lines", { n: g.target }) : T("{n} placements", { n: g.target });
   return moveLimit ? T("Goal: {what} in {n} moves", { what, n: moveLimit }) : T("Goal: {what}", { what });
 }
 export function objectiveText(): string {
   const g = round.state?.goal;
-  if (round.mode === "daily") return T("Daily: highest score");
   if (round.mode === "practice") return T("Practice: play freely");
   if (round.mode === "learn") return T("Learn: follow the lessons");
   if (!g) return T("Score as high as you can");
-  return goalText(g, round.state!.moveLimit);
+  const text = goalText(g, round.state!.moveLimit);
+  return round.mode === "daily" ? T("Daily · {goal}", { goal: text }) : text;
 }
 export function today(): string { return Content.utcDateStr(platform.nowMs()); }
 
@@ -157,7 +159,7 @@ export function startRound(mode: Mode, options: RoundOptions, meta: { stageId?: 
 function showRound(): void {
   const s = round.state!;
   render.resetEffects();
-  render.applyBoard(s.board);
+  render.applyBoard(s.board, s.picture);
   render.applyOffer(s.offer, null);
   render.hideGhost();
   render.setCursor(round.cursor.row, round.cursor.col, false);
@@ -171,8 +173,12 @@ export function startJourney(id: number): void {
 }
 export function startDaily(): void {
   const date = today();
-  const rs = Content.dailyRuleset(date);
-  startRound("daily", { seed: rs.seed, maxTier: rs.maxTier, goal: null, moveLimit: null }, { dailyDate: date });
+  const parcel = Content.dailyRuleset(date);
+  startRound("daily", { ...parcel.options, parcelId: parcel.id, parcelName: parcel.name, solution: parcel.solution }, { dailyDate: date });
+}
+export function openParcels(): void { openOverlay(null); openScreen("parcels"); }
+export function startParcel(parcel: Parcel): void {
+  startRound("parcel", { ...parcel.options, parcelId: parcel.id, parcelName: parcel.name, solution: parcel.solution });
 }
 export function startPractice(difficulty: string): void { startRound("practice", Content.practiceOptions(difficulty, randomSeed())); }
 export function startLearn(): void { startRound("learn", { seed: 0x1eaa42, maxTier: 0, goal: null, moveLimit: null }); }
@@ -259,6 +265,7 @@ function invalidReasonText(reason: string): string {
     case "offer-slot-empty": return T("that piece was already placed");
     case "out-of-bounds": return T("the piece would leave the board");
     case "cell-occupied": return T("those cells are occupied");
+    case "outside-picture": return T("the piece would leave the picture");
     case "piece-does-not-fit": return T("the piece does not fit there");
     default: return reason;
   }
@@ -352,7 +359,7 @@ export function commitAt(row: number, col: number): void {
 export function doHint(): void {
   const s = round.state;
   if (!s) return;
-  const hint = Rules.findHint(s);
+  const hint = Rules.findHint(s, round.options?.solution);
   if (!hint) { announce(T("No legal placement exists."), true); return; }
   round.selected = hint.slot;
   round.cursor = { row: hint.row, col: hint.col };
@@ -392,6 +399,7 @@ function endRound(): void {
   const p = platform.save().progress;
   const r = Progress.recordRound(p, {
     mode: round.mode!, stageId: round.stageId, dailyDate: round.dailyDate, state: s, maxLines: round.maxLines, maxCombo: round.maxCombo,
+    parcelId: round.options?.parcelId,
     tutorialStep: round.tutorialStep, now: platform.nowMs(),
   });
   for (const key of r.newly) {
@@ -404,10 +412,10 @@ function endRound(): void {
   if (s.won) { audio.playWin(); caption("win"); } else { audio.playOver(); caption("over"); }
   results = { stars: r.stars, prevBest: r.prevBest, newly: r.newly, lb: null, elapsedMs: round.playedMs };
   // Signed in, Journey and Daily rounds: post the total to the high-score board and show the rank.
-  if (platform.signedIn() && (round.mode === "journey" || round.mode === "daily")) {
+  if (platform.signedIn() && (round.mode === "journey" || (round.mode === "daily" && s.won))) {
     results.lb = "posting";
     const res = results;
-    void platform.postScore(s.score.total).then((x) => { res.lb = x; if (round.mode === "daily") refreshDailyBoard(); });
+    void platform.postScore(s.score.total, round.mode === "daily").then((x) => { res.lb = x; if (round.mode === "daily") refreshDailyBoard(); });
   }
   openScreen("results");
   app.focusNext = "btn-retry";
@@ -416,7 +424,8 @@ function endRound(): void {
 export function refreshDailyBoard(): void {
   round.boardRows = undefined;
   if (!platform.signedIn()) { round.boardRows = null; return; }
-  void platform.topEntries().then((rows) => { round.boardRows = rows; });
+  const date = round.dailyDate;
+  void platform.topEntries().then((rows) => { if (round.dailyDate === date) round.boardRows = rows; });
 }
 export function leaderboardLine(): string | null {
   const r = results?.lb;
@@ -475,7 +484,7 @@ onAction((e) => {
     if (app.overlay === "settings" || app.overlay === "help") { later(closeOverlay); return; }
     if (app.overlay === "pause") { later(resumeGame); return; }
     if (app.screen === null) { later(pauseGame); return; }
-    if (app.screen === "setup") { later(goTitle); return; }
+    if (app.screen === "setup" || app.screen === "parcels") { later(goTitle); return; }
     return;
   }
   if (!playing() || round.resultsAt !== null) return;
@@ -588,6 +597,7 @@ onFixedUpdate(() => {
 
 // ------------------------------------------------------------------ boot and lifecycle
 let lookKey = "";
+let loadingProgress: number | null = 0;
 function applyLook(): void {
   const f = frame();
   const k = `${f.quality}:${f.levelIndex}`;
@@ -596,7 +606,14 @@ function applyLook(): void {
   render.applyLook(lookFor(levelSettings(f.level)));
 }
 function applyOptions(): void { render.setTheme(platform.options.theme, platform.options.cvdPalette); }
-onStart(() => {
+onStart(async () => {
+  setReady(false, { label: "Prism Parcel" });
+  const look = lookFor(levelSettings(frame().level));
+  const noise = look.budget.noise;
+  const textures = look.detailed ? [`assets/noise-table-${noise}.png`, `assets/noise-socket-${noise / 2}.png`] : [];
+  await files.fetch(["assets/ui-style.json", ...textures, ...audio.SFX.map((name) => `sfx/${name}.opus`)], ({ loadedBytes, totalBytes }) => {
+    loadingProgress = totalBytes > 0 ? loadedBytes / totalBytes : 1;
+  });
   showCursor();
   setFixedRate(60);
   initStyles();
@@ -607,6 +624,8 @@ onStart(() => {
   applyLook();
   openScreen("title");
   app.focusNext = "btn-play";
+  loadingProgress = null;
+  setReady(true);
 });
 onPreferencesChange((p) => render.setReducedMotion(p.reducedMotion));
 platform.onOptionsChange(() => applyOptions());
@@ -623,12 +642,21 @@ onResume(() => { hidden = false; audio.setSuspended(false); });
 
 let frameDt = 0;
 onUpdate((dt) => {
+  if (loadingProgress !== null) return;
   frameDt = dt;
   applyLook();
   applyTokens(ui.preferences().highContrast);
   audio.update();
 });
 onRender(__l10nRender(() => {
+  if (loadingProgress !== null) {
+    const progress = loadingProgress;
+    ui.place("loading", "center", () => ui.column("loading-progress", () => {
+      ui.heading("Prism Parcel");
+      ui.progress(progress, 200);
+    }, { align: "center" }));
+    return;
+  }
   hudRects.length = 0;
   const wasPlaying = playing();
   drawScreens();

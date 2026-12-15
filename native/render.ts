@@ -160,6 +160,7 @@ let selected: number | null = null;
 let lastOffer: (Slot | null)[] | null = null;
 const cellState = new Int8Array(N * N);
 let lastBoard: number[][] | null = null;
+let lastPicture: boolean[][] | null = null;
 let envTex: Texture | null = null;
 let budgetKey = "";
 let dot: CanvasTexture;
@@ -419,8 +420,9 @@ const palette = (): number[] => (cvd ? HUES_CVD : HUES);
 
 // ---------------------------------------------------------------- snapshots
 /** Reconcile the instances with a rules board snapshot. */
-export function applyBoard(board: number[][]): void {
+export function applyBoard(board: number[][], picture = lastPicture): void {
   lastBoard = board;
+  lastPicture = picture;
   if (!built) return;
   const m = new Matrix4(), col = new Color(), pal = palette();
   for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
@@ -429,6 +431,13 @@ export function applyBoard(board: number[][]): void {
       m.makeTranslation(cx(c), 0.3, cz(r));
       cells.setMatrixAt(k, m);
       col.setHex(pal[(v - 1) % pal.length]!);
+      cells.setColorAt(k, col);
+      cellState[k] = 1;
+    } else if (picture?.[r]?.[c]) {
+      m.makeScale(0.76, 0.14, 0.76);
+      m.setPosition(cx(c), 0.13, cz(r));
+      cells.setMatrixAt(k, m);
+      col.setHex(info.accent);
       cells.setColorAt(k, col);
       cellState[k] = 1;
     } else if (cellState[k]) {
@@ -545,7 +554,7 @@ export function setSelectedSlot(slot: number | null): void {
 /** The ghost preview; returns whether the placement is legal. */
 export function showGhost(board: number[][], pieceId: string, row: number, col: number, hue: number): boolean {
   const piece = Rules.pieceById(pieceId);
-  const legal = Rules.canPlace(board, row, col, piece);
+  const legal = Rules.canPlace(board, row, col, piece, lastPicture);
   if (!built) return legal;
   const pal = palette(), m = new Matrix4();
   ghostMat.color.set(legal ? pal[hue % pal.length]! : 0xff4444);

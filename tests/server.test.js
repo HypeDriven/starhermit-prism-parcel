@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { initialState, applyCommand, legalPlacements, pieceById, makeReplay, createRng } from '../src/rules.js';
-import { dailySeed, utcDateStr } from '../src/content.js';
+import { initialState, applyCommand, makeReplay } from '../src/rules.js';
+import { CONTENT_VERSION, dailyRuleset, dailySeed, utcDateStr } from '../src/content.js';
 
 // Isolate durable stores so test submissions never touch the repo's data/.
 process.env.PRISM_PARCEL_DATA_DIR = mkdtempSync(join(tmpdir(), 'prism-parcel-data-'));
@@ -56,41 +56,34 @@ test('daily ruleset endpoint matches immutable seed', async () => {
   assert.equal(body.seed, dailySeed(date));
 });
 
-function finishDailyGame(seed) {
-  const rng = createRng(seed ^ 0xabcd);
-  let s = initialState({ seed, maxTier: 1 });
+function finishDailyGame(date) {
+  const { options, solution } = dailyRuleset(date);
+  let s = initialState(options);
   const commands = [];
-  while (!s.over && commands.length < 2000) {
-    // Only consider slots that actually fit; game ends when none do.
-    const fittable = s.offer
-      .map((o, i) => o ? i : -1)
-      .filter(x => x >= 0 && legalPlacements(s.board, pieceById(s.offer[x].piece)).length > 0);
-    if (!fittable.length) break;
-    const slot = fittable[rng.int(fittable.length)];
-    const spots = legalPlacements(s.board, pieceById(s.offer[slot].piece));
-    const [row, col] = spots[rng.int(spots.length)];
-    commands.push({ slot, row, col });
-    s = applyCommand(s, { type: 'place', slot, row, col });
+  for (const move of solution) {
+    if (s.over) break;
+    commands.push(move);
+    s = applyCommand(s, move);
   }
-  return { state: s, commands };
+  return { state: s, commands, options };
 }
 
 test('daily score submission requires valid replay and correct seed', async () => {
   const date = utcDateStr(Date.now());
   const seed = dailySeed(date);
-  const { state, commands } = finishDailyGame(seed);
-  assert.ok(state.over, 'test game reaches terminal state');
+  const { state, commands, options } = finishDailyGame(date);
+  assert.ok(state.over && state.won, 'the authored line clears the daily');
 
-  const replay = makeReplay({ seed, maxTier: 1 }, commands, state);
+  const replay = makeReplay(options, commands, state);
 
   // Wrong seed rejected.
-  const bad = await api('/api/v1/daily/score', { date, seed: seed + 1, contentVersion: 1, replay, elapsedMs: 1000 });
+  const bad = await api('/api/v1/daily/score', { date, seed: seed + 1, contentVersion: CONTENT_VERSION, replay, elapsedMs: 1000 });
   assert.equal(bad.status, 422);
   assert.equal(bad.body.error, 'seed-mismatch');
 
   // Valid submission accepted with rank.
   const good = await api('/api/v1/daily/score', {
-    id: 'test-' + seed, date, seed, contentVersion: 1, replay, elapsedMs: 60000, name: 'Tester'
+    id: 'test-' + seed, date, seed, contentVersion: CONTENT_VERSION, replay, elapsedMs: 60000, name: 'Tester'
   });
   assert.equal(good.status, 200);
   assert.equal(good.body.ok, true);
@@ -99,7 +92,7 @@ test('daily score submission requires valid replay and correct seed', async () =
 
   // Duplicate id is idempotent.
   const dup = await api('/api/v1/daily/score', {
-    id: 'test-' + seed, date, seed, contentVersion: 1, replay, elapsedMs: 60000, name: 'Tester'
+    id: 'test-' + seed, date, seed, contentVersion: CONTENT_VERSION, replay, elapsedMs: 60000, name: 'Tester'
   });
   assert.equal(dup.status, 200);
 
@@ -110,12 +103,12 @@ test('daily score submission requires valid replay and correct seed', async () =
 
   // Tampered replay rejected.
   const tampered = { ...replay, finalHash: replay.finalHash ^ 0xffff };
-  const bad2 = await api('/api/v1/daily/score', { date, seed, contentVersion: 1, replay: tampered, elapsedMs: 1000 });
+  const bad2 = await api('/api/v1/daily/score', { date, seed, contentVersion: CONTENT_VERSION, replay: tampered, elapsedMs: 1000 });
   assert.equal(bad2.status, 422);
 
   // Malformed commands rejected.
   const bad3 = await api('/api/v1/daily/score', {
-    date, seed, contentVersion: 1, elapsedMs: 1000,
+    date, seed, contentVersion: CONTENT_VERSION, elapsedMs: 1000,
     replay: { ...replay, commands: [{ slot: 99, row: -1, col: 0 }] }
   });
   assert.equal(bad3.status, 400);

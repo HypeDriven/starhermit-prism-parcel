@@ -12,7 +12,8 @@
 
 // BOARDS:BEGIN — JSON, read by tools/leaderboards.mjs to create the boards.
 var BOARDS = {
-  "high-score": { "name": "High score", "scoreType": "integer", "sortDirection": "desc", "minScore": 0, "maxScore": 1000000 }
+  "high-score": { "name": "High score", "scoreType": "integer", "sortDirection": "desc", "minScore": 0, "maxScore": 1000000 },
+  "daily-parcel": { "name": "Daily parcel", "scoreType": "integer", "sortDirection": "desc", "minScore": 0, "maxScore": 5000, "resetSchedule": "daily" }
 };
 // BOARDS:END
 

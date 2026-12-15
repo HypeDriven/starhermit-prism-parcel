@@ -180,10 +180,10 @@ export function nowMs(): number {
 
 // --- the high-score board ---------------------------------------------------------------------
 let board: Leaderboard | null | undefined;
-async function highScoreBoard(): Promise<Leaderboard | null> {
+async function dailyBoard(): Promise<Leaderboard | null> {
   if (board !== undefined) return board;
   const list = await leaderboards.list();
-  board = list.find((b) => b.key === "high-score") ?? list[0] ?? null;
+  board = list.find((b) => b.key === "daily-parcel") ?? null;
   return board;
 }
 export interface BoardRow { name: string; score: number }
@@ -191,7 +191,7 @@ export interface BoardRow { name: string; score: number }
 export async function topEntries(): Promise<BoardRow[] | null> {
   if (!player()) return null;
   try {
-    const b = await highScoreBoard();
+    const b = await dailyBoard();
     if (!b) return null;
     const r = await leaderboards.entries(b.id, { pageSize: 8 });
     return r.items.slice(0, 8).map((e) => ({ name: e.displayName || e.username || "", score: Number.isFinite(e.score) ? e.score : 0 }));
@@ -199,10 +199,10 @@ export async function topEntries(): Promise<BoardRow[] | null> {
 }
 export interface Posted { posted: boolean; rank: number | null }
 /** Signed in only: post a finished Journey/Daily total through score-script.js; { posted, rank }. Never rejects. */
-export async function postScore(total: number): Promise<Posted> {
+export async function postScore(total: number, daily = false): Promise<Posted> {
   if (!player()) return { posted: false, rank: null };
   try {
-    const r = await leaderboards.submitScore("high-score", Math.max(0, Math.round(total)));
+    const r = await leaderboards.submitScore(daily ? "daily-parcel" : "high-score", Math.max(0, Math.round(total)));
     return { posted: r.accepted, rank: r.rank };
   } catch { return { posted: false, rank: null }; }
 }

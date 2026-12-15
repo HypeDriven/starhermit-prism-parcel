@@ -27,14 +27,14 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 
 /** main.js's progress defaults. */
 export function emptyProgress() {
-  return { stage: 1, stars: {}, bestScores: {}, achievements: {}, tutorialDone: false, totalPlaced: 0, dailyBest: {}, friends: [] };
+  return { stage: 1, stars: {}, bestScores: {}, achievements: {}, tutorialDone: false, totalPlaced: 0, dailyBest: {}, parcelClears: {}, friends: [] };
 }
 
 /** A progress document from anything (missing fields from the empty one). */
 export function normalizeProgress(raw) {
   const p = obj(raw) ? clone(raw) : {};
   const out = { ...emptyProgress(), ...p };
-  for (const k of ['stars', 'bestScores', 'achievements', 'dailyBest']) out[k] = obj(out[k]) || {};
+  for (const k of ['stars', 'bestScores', 'achievements', 'dailyBest', 'parcelClears']) out[k] = obj(out[k]) || {};
   out.stage = Math.min(stageCount(), Math.max(1, Math.floor(num(out.stage)) || 1));
   out.totalPlaced = num(out.totalPlaced);
   out.tutorialDone = !!out.tutorialDone;
@@ -78,6 +78,7 @@ export function mergeProgress(remote, local) {
     tutorialDone: !!(r.tutorialDone || l.tutorialDone),
     totalPlaced: Math.max(num(r.totalPlaced), num(l.totalPlaced)),
     dailyBest: maxMap(r.dailyBest, l.dailyBest),
+    parcelClears: maxMap(r.parcelClears, l.parcelClears),
     friends,
   };
 }
@@ -165,6 +166,10 @@ export function recordRound(p, round) {
   if (round.mode === 'daily' && round.dailyDate) {
     prevBest = p.dailyBest[round.dailyDate] || 0;
     if (s.score.total > prevBest) p.dailyBest[round.dailyDate] = s.score.total;
+  }
+  if (round.parcelId && s.won) {
+    prevBest = p.parcelClears[round.parcelId] || 0;
+    p.parcelClears[round.parcelId] = Math.max(prevBest, s.score.total);
   }
   if (round.mode === 'learn' && round.tutorialStep >= TUTORIAL_STEPS.length) p.tutorialDone = true;
   return { newly, stars, prevBest };

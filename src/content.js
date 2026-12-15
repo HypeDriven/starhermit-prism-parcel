@@ -6,8 +6,9 @@
  */
 
 import { createRng } from './rules.js';
+import { dailyParcel } from './parcels.js';
 
-export const CONTENT_VERSION = 1;
+export const CONTENT_VERSION = 2;
 
 /* ------------------------------------------------------------------ */
 /* Themes — five visual themes, cosmetic only                          */
@@ -105,20 +106,20 @@ export function utcDateStr(nowMs) {
   return new Date(nowMs).toISOString().slice(0, 10);
 }
 
-/** Daily ruleset for a UTC day: medium tier, score race against par. */
+/** Daily ruleset for a UTC day, with a fixed board, tray and clear target. */
 export function dailyRuleset(dateStr) {
   const seed = dailySeed(dateStr);
   const rng = createRng(seed);
-  const target = 500 + rng.int(400);
+  const parcel = dailyParcel(dateStr, seed);
   return Object.freeze({
-    id: 'daily-' + dateStr,
+    ...parcel,
     version: CONTENT_VERSION,
     date: dateStr,
     seed,
-    maxTier: 1,
-    goal: null, // score chase: play until no fit
-    moveLimit: null,
-    par: target,
+    maxTier: parcel.options.maxTier,
+    goal: parcel.options.goal,
+    moveLimit: parcel.options.moveLimit,
+    par: parcel.options.goal.target,
     theme: THEMES[rng.int(THEMES.length)]
   });
 }

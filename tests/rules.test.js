@@ -275,6 +275,29 @@ test('daily seed is deterministic and immutable per UTC date', () => {
   assert.equal(utcDateStr(Date.UTC(2026, 7, 29, 12)), '2026-08-29');
 });
 
+test('every parcel has a finite tray and its authored line reaches the goal', async () => {
+  const { CONTRACTS, PICTURES, weeklyParcels } = await import('../src/parcels.js');
+  const days = Array.from({ length: 56 }, (_, day) => new Date(Date.UTC(2026, 9, day + 1)).toISOString().slice(0, 10));
+  const parcels = [...CONTRACTS, ...PICTURES, ...days.map(dailyRuleset), ...days.flatMap((date) => weeklyParcels(date).puzzles)];
+  for (const parcel of parcels) {
+    let s = initialState(parcel.options);
+    assert.equal(s.fixedOffer, true);
+    for (const move of parcel.solution) {
+      if (s.over) break;
+      assert.ok(validateCommand(s, move).ok, parcel.id + ' has an illegal proof move');
+      s = applyCommand(s, move);
+    }
+    assert.ok(s.won && s.over, parcel.id + ' is not cleared by its proof');
+    assert.equal(hashState(parseState(serializeState(s))), hashState(s));
+  }
+  const monday = weeklyParcels('2026-11-30');
+  assert.deepEqual(weeklyParcels('2026-12-06'), monday);
+  assert.notDeepEqual(weeklyParcels('2026-12-07'), monday);
+  assert.equal(new Set(monday.puzzles.map((p) => JSON.stringify(p.options.board))).size, 4);
+  const picture = initialState(PICTURES[0].options);
+  assert.equal(validateCommand(picture, { slot: 0, row: 0, col: 0 }).reason, 'outside-picture');
+});
+
 test('achievement keys are stable lowercase identifiers', () => {
   assert.equal(ACHIEVEMENTS.length, 5);
   for (const a of ACHIEVEMENTS) assert.match(a.key, /^[a-z][a-z0-9_]*$/);

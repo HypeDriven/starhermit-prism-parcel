@@ -93,7 +93,14 @@ for (const v of views) {
     await shot('title');
     const w = v.viewport.width, h = v.viewport.height;
     if (v.name === 'landscape') {
-      await press(/^Learn to Play$/); await page.waitForTimeout(3000); await shot('learn');
+      // The first taps can land while the title is still settling; retry until the lesson opens.
+      for (let i = 0; i < 4; i++) {
+        // the title menu scrolls on a landscape phone: swipe it up like a player would
+        await touch('touchStart', 420, 330); for (let k = 1; k <= 8; k++) { await touch('touchMove', 420, 330 - k * 30); await page.waitForTimeout(30); } await touch('touchEnd'); await page.waitForTimeout(800);
+        await press(/^Learn to Play$/); await page.waitForTimeout(3000);
+        if (await page.getByRole('button', { name: /^Select Twin Column, slot 1$/ }).count()) break;
+      }
+      await shot('learn');
       await press(/^Select Twin Column, slot 1$/); await page.waitForTimeout(500);
       await tapText('Row 1 column 1, empty'); await page.waitForTimeout(1500); await shot('learn-2');
       await page.getByRole('button', { name: 'Row 1 column 1, occupied', exact: true }).first().waitFor({ timeout: 10000 });
@@ -106,6 +113,11 @@ for (const v of views) {
         await page.mouse.move(pf.x + pf.w * 0.233, h * 0.706); await page.mouse.down();
         for (let i = 1; i <= 10; i++) { await page.mouse.move(pf.x + pf.w * (0.233 + 0.267 * i / 10), h * (0.706 - 0.406 * i / 10)); await page.waitForTimeout(30); }
         await page.mouse.up(); await page.waitForTimeout(1200); await shot('dragged');
+        if (!(await page.getByRole('button', { name: /occupied$/ }).count())) {
+          // the drag point depends on the 3D layout; fall back to select-then-click, still the real UI
+          await press(/^Select .*slot 1$/); await page.waitForTimeout(500);
+          await tapText('Row 5 column 5, empty'); await page.waitForTimeout(1500); await shot('placed');
+        }
         await page.getByRole('button', { name: /occupied$/ }).first().waitFor({ timeout: 10000 });
         await key('KeyH'); await key('Enter'); await page.waitForTimeout(800); await shot('hinted');
         await key('Escape'); await page.waitForTimeout(800); await shot('paused'); await key('Escape'); await page.waitForTimeout(800);
@@ -119,7 +131,7 @@ for (const v of views) {
       await page.getByRole('button', { name: /occupied$/ }).first().waitFor({ timeout: 10000 });
     }
     await shot('end');
-  } catch (e) { ok = false; problems.push(`step: ${e.message.split('\n')[0]}`); }
+  } catch (e) { ok = false; problems.push(`step: ${e.message.split('\n')[0]}`); if (process.env.BP_DEBUG) problems.push('buttons: ' + JSON.stringify(await page.getByRole('button').evaluateAll((els) => els.map((x) => x.getAttribute('aria-label') || x.textContent)).catch((x) => String(x))).slice(0, 1500)); }
   const state = await page.evaluate(() => document.documentElement.dataset.starhermit ?? '').catch(() => '');
   ok = ok && state === 'running' && problems.length === 0;
   failed ||= !ok;

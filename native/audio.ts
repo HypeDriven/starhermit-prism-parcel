@@ -16,7 +16,7 @@
 import { context, createClip, loadClip, OfflineAudioContext, play as playClip, type AudioClip, type Bus, type Sound } from "starhermit:audio";
 import { Rules } from "./game.ts";
 
-const SFX = ["ui-click", "ui-select", "invalid-thud", "place-frost-1", "place-frost-2", "place-frost-3", "clear-single", "clear-multi",
+export const SFX = ["ui-click", "ui-select", "invalid-thud", "place-frost-1", "place-frost-2", "place-frost-3", "clear-single", "clear-multi",
   "replenish-chime", "win-fanfare", "over-fall", "achievement-ping"] as const;
 type Sfx = (typeof SFX)[number];
 const clips = new Map<string, AudioClip>();

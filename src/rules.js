@@ -94,32 +94,33 @@ export function emptyBoard() {
 }
 
 /** Can `piece` be placed with its anchor at (row, col)? All cells must be on-board and empty. */
-export function canPlace(board, row, col, piece) {
+export function canPlace(board, row, col, piece, picture = null) {
   for (const [dr, dc] of piece.cells) {
     const r = row + dr, c = col + dc;
     if (r < 0 || r >= BOARD_SIZE || c < 0 || c >= BOARD_SIZE) return false;
     if (board[r][c] !== 0) return false;
+    if (picture && !picture[r][c]) return false;
   }
   return true;
 }
 
 /** All legal anchor positions for a piece on a board. */
-export function legalPlacements(board, piece) {
+export function legalPlacements(board, piece, picture = null) {
   const out = [];
   for (let r = 0; r < BOARD_SIZE; r++) {
     for (let c = 0; c < BOARD_SIZE; c++) {
-      if (canPlace(board, r, c, piece)) out.push([r, c]);
+      if (canPlace(board, r, c, piece, picture)) out.push([r, c]);
     }
   }
   return out;
 }
 
 /** Does any piece in the offer fit anywhere? Null offer slots are skipped. */
-export function anyFit(board, offer) {
+export function anyFit(board, offer, picture = null) {
   for (const slot of offer) {
     if (!slot) continue;
     const piece = pieceById(slot.piece);
-    if (legalPlacements(board, piece).length > 0) return true;
+    if (legalPlacements(board, piece, picture).length > 0) return true;
   }
   return false;
 }
@@ -185,8 +186,8 @@ function drawOffer(rng, pool) {
 /**
  * Create the initial state for a session.
  * options: { seed, maxTier, board (optional prefilled board, array rows of ints),
- *            goal: {type:'score', target} | {type:'lines', target} | {type:'moves', target} | null,
- *            moveLimit (optional) }
+ *            offer (optional fixed tray), picture (optional stencil),
+ *            goal: {type, target} | null, moveLimit (optional) }
  */
 export function initialState(options = {}) {
   const seed = (options.seed >>> 0) || 1;
@@ -194,7 +195,10 @@ export function initialState(options = {}) {
   const maxTier = options.maxTier == null ? 1 : options.maxTier;
   const pool = piecePool(maxTier);
   const board = options.board ? options.board.map(r => r.slice()) : emptyBoard();
-  const offer = drawOffer(rng, pool);
+  const fixedOffer = Array.isArray(options.offer);
+  const offer = fixedOffer ? options.offer.map((slot) => slot ? { ...slot } : null) : drawOffer(rng, pool);
+  if (offer.length !== OFFER_COUNT) throw new Error('bad fixed tray');
+  const picture = options.picture ? options.picture.map((row) => row.slice()) : null;
   return {
     v: RULES_VERSION,
     seed,
@@ -202,6 +206,8 @@ export function initialState(options = {}) {
     maxTier,
     board,
     offer,
+    fixedOffer,
+    picture,
     turn: 0,
     comboStreak: 0,
     invalid: 0,
@@ -226,6 +232,7 @@ export const ERR = Object.freeze({
   SLOT_USED: 'offer-slot-empty',
   BOUNDS: 'out-of-bounds',
   OCCUPIED: 'cell-occupied',
+  OUTSIDE_PICTURE: 'outside-picture',
   NO_FIT: 'piece-does-not-fit',
   NO_UNDO: 'undo-not-available',
   BAD_COMMAND: 'malformed-command'
@@ -251,6 +258,7 @@ export function validateCommand(state, cmd) {
     const r = row + dr, c = col + dc;
     if (r < 0 || r >= BOARD_SIZE || c < 0 || c >= BOARD_SIZE) return { ok: false, reason: ERR.BOUNDS };
     if (state.board[r][c] !== 0) return { ok: false, reason: ERR.OCCUPIED };
+    if (state.picture && !state.picture[r][c]) return { ok: false, reason: ERR.OUTSIDE_PICTURE };
   }
   if (!canPlace(state.board, row, col, piece)) return { ok: false, reason: ERR.NO_FIT };
   return { ok: true };
@@ -288,13 +296,15 @@ function checkTerminal(state) {
     const met =
       (g.type === 'score' && state.score.total >= g.target) ||
       (g.type === 'lines' && state.lines >= g.target) ||
-      (g.type === 'moves' && state.placedPieces >= g.target);
+      (g.type === 'moves' && state.placedPieces >= g.target) ||
+      (g.type === 'picture' && state.picture?.every((row, r) => row.every((cell, c) => !cell || state.board[r][c])));
     if (met) return finish(state, true, 'goal-complete');
     if (state.moveLimit != null && state.placedPieces >= state.moveLimit) {
       return finish(state, false, 'move-limit');
     }
   }
-  if (!anyFit(state.board, state.offer)) finish(state, false, 'no-fit');
+  if (state.fixedOffer && state.offer.every((slot) => slot === null)) finish(state, false, 'tray-empty');
+  else if (!anyFit(state.board, state.offer, state.picture)) finish(state, false, 'no-fit');
 }
 
 /**
@@ -329,7 +339,7 @@ export function applyCommand(state, cmd) {
   s.offer[cmd.slot] = null;
   s.placedPieces += 1;
 
-  const clears = findClears(s.board);
+  const clears = s.picture ? { rows: [], cols: [] } : findClears(s.board);
   const lineCount = clears.rows.length + clears.cols.length;
   let clearedCells = 0;
   if (lineCount > 0) {
@@ -354,7 +364,7 @@ export function applyCommand(state, cmd) {
   s.turn += 1;
 
   // Replenish when the whole offer has been used.
-  if (s.offer.every(o => o === null)) {
+  if (!s.fixedOffer && s.offer.every(o => o === null)) {
     const rng = createRng(s.seed);
     rng.restore(s.rngState);
     s.offer = drawOffer(rng, piecePool(s.maxTier));
@@ -370,13 +380,23 @@ export function applyCommand(state, cmd) {
 /* ------------------------------------------------------------------ */
 
 /** First legal placement for any offered piece (deterministic scan order). */
-export function findHint(state) {
+export function findHint(state, solution = null) {
   if (state.over) return null;
+  if (state.fixedOffer && solution) {
+    let remaining = state;
+    let first = null;
+    for (const move of solution) {
+      if (!remaining.offer[move.slot] || !validateCommand(remaining, move).ok) continue;
+      first ||= move;
+      remaining = applyCommand(remaining, move);
+      if (remaining.won) return first;
+    }
+  }
   for (let i = 0; i < OFFER_COUNT; i++) {
     const slot = state.offer[i];
     if (!slot) continue;
     const piece = pieceById(slot.piece);
-    const spots = legalPlacements(state.board, piece);
+    const spots = legalPlacements(state.board, piece, state.picture);
     if (spots.length) return { slot: i, row: spots[0][0], col: spots[0][1] };
   }
   return null;
@@ -406,6 +426,18 @@ export function hashState(state) {
   mix(state.turn); mix(state.comboStreak); mix(state.invalid); mix(state.lines); mix(state.placedPieces);
   mix(state.score.cells); mix(state.score.clear); mix(state.score.simultaneous); mix(state.score.combo);
   mix(state.over ? 1 : 0); mix(state.won ? 1 : 0);
+  if (state.fixedOffer) {
+    mix(0x46495845);
+    if (state.goal) {
+      for (const ch of state.goal.type) mix(ch.charCodeAt(0));
+      mix(state.goal.target);
+    }
+    mix(state.moveLimit || 0);
+  }
+  if (state.picture) {
+    mix(0x50494354);
+    for (const row of state.picture) for (const cell of row) mix(cell ? 1 : 0);
+  }
   return h >>> 0;
 }
 
@@ -417,6 +449,8 @@ export function serializeState(state) {
     maxTier: state.maxTier,
     board: state.board.map(r => r.join('')).join(''),
     offer: state.offer.map(o => (o ? o.piece + ':' + o.hue : '-')).join('|'),
+    ...(state.fixedOffer ? { fixedOffer: true } : {}),
+    ...(state.picture ? { picture: state.picture.flat().map((bit) => bit ? '1' : '0').join('') } : {}),
     turn: state.turn,
     comboStreak: state.comboStreak,
     invalid: state.invalid,
@@ -458,12 +492,19 @@ export function parseState(text) {
     if (!Number.isSafeInteger(n) || n < 0) throw new Error('bad ' + name);
     return n;
   };
+  let picture = null;
+  if (o.picture != null) {
+    if (!/^[01]{100}$/.test(o.picture)) throw new Error('bad picture');
+    picture = Array.from({ length: BOARD_SIZE }, (_, r) =>
+      Array.from({ length: BOARD_SIZE }, (_, c) => o.picture[r * BOARD_SIZE + c] === '1'));
+  }
   const state = {
     v: o.v,
     seed: num(o.seed, 'seed'),
     rngState: num(o.rngState, 'rngState'),
     maxTier: num(o.maxTier, 'maxTier'),
     board, offer,
+    fixedOffer: o.fixedOffer === true, picture,
     turn: num(o.turn, 'turn'),
     comboStreak: num(o.comboStreak, 'comboStreak'),
     invalid: num(o.invalid, 'invalid'),

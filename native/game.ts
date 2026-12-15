@@ -11,7 +11,7 @@ import * as progress from "../src/progress.js";
 export type Cell = [number, number];
 export interface Piece { id: string; name: string; tier: number; cells: readonly Cell[] }
 export interface Slot { piece: string; hue: number }
-export interface Goal { type: "score" | "lines" | "moves"; target: number }
+export interface Goal { type: "score" | "lines" | "moves" | "picture"; target: number }
 export interface ScoreParts { cells: number; clear: number; simultaneous: number; combo: number; total: number }
 export interface Gain extends ScoreParts { lines: number; clearedCells: number; comboStreak: number }
 export interface State {
@@ -19,21 +19,27 @@ export interface State {
   turn: number; comboStreak: number; invalid: number; score: ScoreParts; lines: number; placedPieces: number;
   goal: Goal | null; moveLimit: number | null; over: boolean; won: boolean; reason: string | null;
   lastGain?: Gain; undo?: { snapshot: State } | null;
+  fixedOffer: boolean; picture: boolean[][] | null;
 }
-export interface RoundOptions { seed: number; maxTier: number; goal: Goal | null; moveLimit: number | null }
+export interface RoundOptions {
+  seed: number; maxTier: number; goal: Goal | null; moveLimit: number | null;
+  board?: number[][]; offer?: Slot[]; picture?: boolean[][] | null;
+  parcelId?: string; parcelName?: string; solution?: Command[];
+}
 export interface Command { type: "place" | "undo"; slot?: number; row?: number; col?: number; id?: string }
 export interface Stage {
   id: number; seed: number; difficulty: string; maxTier: number; goal: Goal; moveLimit: number | null; par: number;
   theme: string; mastery: boolean; tutorial: boolean;
 }
-export interface DailyRules { id: string; version: number; date: string; seed: number; maxTier: number; par: number; theme: string }
+export interface Parcel { id: string; name: string; options: RoundOptions; solution: Command[] }
+export interface DailyRules extends Parcel { version: number; date: string; seed: number; maxTier: number; par: number; theme: string }
 export interface ThemeInfo { name: string; bg: number; key: number; fill: number; accent: number; table: number }
 export interface Lesson { id: string; title: string; text: string; require: "place" | "clear" }
 export interface Achievement { key: string; name: string; desc: string }
 
 export interface Progress {
   stage: number; stars: Record<string, number>; bestScores: Record<string, number>; achievements: Record<string, number>;
-  tutorialDone: boolean; totalPlaced: number; dailyBest: Record<string, number>; friends: string[];
+  tutorialDone: boolean; totalPlaced: number; dailyBest: Record<string, number>; parcelClears: Record<string, number>; friends: string[];
 }
 export interface SaveDoc { v: number; progress: Progress }
 export interface Options { theme: string; cvdPalette: boolean; captions: boolean; leftHanded: boolean; haptics: boolean }
@@ -45,10 +51,10 @@ export interface Snapshot {
 
 interface RulesApi {
   BOARD_SIZE: number; OFFER_COUNT: number; PIECES: readonly Piece[];
-  pieceById(id: string): Piece; canPlace(board: number[][], row: number, col: number, piece: Piece): boolean;
+  pieceById(id: string): Piece; canPlace(board: number[][], row: number, col: number, piece: Piece, picture?: boolean[][] | null): boolean;
   initialState(o: RoundOptions): State; applyCommand(s: State, c: Command): State;
   validateCommand(s: State, c: Command): { ok: boolean; reason?: string };
-  findHint(s: State): { slot: number; row: number; col: number } | null;
+  findHint(s: State, solution?: Command[]): { slot: number; row: number; col: number } | null;
   createRng(seed: number): { next(): number; int(n: number): number };
 }
 interface ContentApi {
@@ -64,7 +70,7 @@ interface ProgressApi {
   readForeign(text: string): { save: SaveDoc; options: Partial<Options> } | null;
   DEFAULT_OPTIONS: Options; OPTION_KEYS: (keyof Options)[]; BROWSER_KEYS: string[]; pickOptions(raw: unknown): Partial<Options>;
   recordRound(p: Progress, r: {
-    mode: string; stageId: number | null; dailyDate: string | null; state: State; maxLines: number; maxCombo: number; tutorialStep: number; now: number;
+    mode: string; stageId: number | null; dailyDate: string | null; state: State; parcelId?: string; maxLines: number; maxCombo: number; tutorialStep: number; now: number;
   }): { newly: string[]; stars: number; prevBest: number };
   unlockedAchievements(p: Progress): Achievement[];
   mastery(p: Progress): { stars: number; rank: string };
