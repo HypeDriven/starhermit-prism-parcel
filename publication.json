@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:01:06.085895+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-17T16:15:28.662127+00:00",
+    "coverArtUpdatedAt": "2026-12-18T18:28:07.679868+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-17T16:15:28.64708+00:00",
+      "deployedAt": "2026-12-18T18:28:07.669244+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.71.0",
+      "engineVersion": "1.72.0",
       "deployWarning": null
     },
     "description": "Fit block shapes onto a ten-by-ten grid and complete rows and columns to keep space for new pieces.",
@@ -36,10 +36,10 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-17T16:15:28.903Z",
-  "sourceCommit": "7608cca37e62d04183b74842a70a00a6324ad7a2",
-  "bytesReceived": 2150286,
-  "archiveSha256": "fc5f3aed5243f33924575f3878bf4619ea25b5aa86ad8587afbe9026aca619c5",
+  "publishedAt": "2026-12-18T18:28:07.867Z",
+  "sourceCommit": "a331eeec5d22693407c13cf5eb0b5d496526e08f",
+  "bytesReceived": 2150303,
+  "archiveSha256": "3798ae6458df05586b573abe508bc880355355f5ff27c09293fee84d0d086293",
   "indexSha256": "953395f040f9430c0f2c51ebad14ada2503ec0469e2f95457a223de6fe8ad7a9",
   "result": {
     "staged": false,
@@ -48,10 +48,10 @@
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 2150286,
+    "bytesReceived": 2150303,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.71.0",
+    "engineVersion": "1.72.0",
     "deployWarning": null
   },
   "liveVerification": {
